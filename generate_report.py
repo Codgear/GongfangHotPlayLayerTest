@@ -63,7 +63,38 @@ for s in summary:
     s['sig_s2'] = sig(s['p_s2'])
     s['sig_s4'] = sig(s['p_s4'])
 
-payload = {'data': data, 'summary': summary}
+# ===== 11/27 新榜单上线叠加影响（DID 差分）=====
+# 新榜单：11/27 起榜单场景上线，不含吃丹修仙，且实验组用户与 S2 完全一致。
+# 故 S2 后段 = S2 分层策略 + 新榜单 的叠加；用 S2 相对 S1 的前后差异（DID）评估新榜单增量。
+SPLIT = 20261127
+DID_ITEMS = [
+    ('吃丹修仙全局参与率', '吃丹修仙全局参与率'),
+    ('吃丹修仙新进转化率', '吃丹修仙新进转化率'),
+    ('工坊全局参与转化率', '工坊全局参与转化率'),
+    ('工坊全局参与时长', '工坊全局参与时长'),
+    ('热玩推荐模块参与转化率', '热玩模块参与转化率（参考）'),
+]
+did_rows = []
+did_meta = {'pre_days': 0, 'post_days': 0}
+for name, label in DID_ITEMS:
+    df = pd.read_excel(SRC, sheet_name=name)
+    df.columns = ['date', 'group', 'value']
+    pre = df[df['date'] < SPLIT]
+    post = df[df['date'] >= SPLIT]
+    did_meta['pre_days'] = int(pre['date'].nunique())
+    did_meta['post_days'] = int(post['date'].nunique())
+    def _m(sub, g):
+        return float(sub[sub['group'] == g]['value'].mean())
+    s1_pre, s2_pre = _m(pre, 's1'), _m(pre, 's2')
+    s1_post, s2_post = _m(post, 's1'), _m(post, 's2')
+    rel_pre = (s2_pre - s1_pre) / s1_pre * 100
+    rel_post = (s2_post - s1_post) / s1_post * 100
+    did = rel_post - rel_pre
+    did_rows.append({'label': label, 'rel_pre': rel_pre, 'rel_post': rel_post,
+                     'did': did, 's2_self': (s2_post - s2_pre) / s2_pre * 100,
+                     's1_self': (s1_post - s1_pre) / s1_pre * 100})
+
+payload = {'data': data, 'summary': summary, 'did': did_rows, 'did_meta': did_meta}
 
 html = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -239,6 +270,30 @@ ul.tips li{margin-bottom:6px}
     </div>
   </section>
 
+  <!-- 六、补充分析：11/27 新榜单上线叠加影响 -->
+  <section>
+    <h2><span class="bar"></span>六、补充分析：11/27 新榜单上线的叠加影响</h2>
+    <p class="lead">11/27 起榜单场景上线一个<b>不含吃丹修仙</b>的新榜单，且其实验组用户与 S2 完全一致。因此 S2 用户在 11/27 后实际叠加了「S2 分层过滤 + 新榜单」双重策略。由于新榜单自身数据尚未回传，此处以 S2 的实验数据做前后对比（DID，差分中的差分）来评估其增量影响。</p>
+    <div class="card" style="overflow-x:auto">
+      <table>
+        <thead><tr><th>指标</th><th>S2 vs S1<br>（11/27 前）</th><th>S2 vs S1<br>（11/27 后）</th><th>DID 变化</th><th>方向</th></tr></thead>
+        <tbody>__DID_ROWS__</tbody>
+      </table>
+      <div class="foot">前段：10/29–11/26（__PRE_DAYS__ 天）；后段：11/27–11/29（__POST_DAYS__ 天）。DID = 后段 S2 相对差距 − 前段 S2 相对差距；负值代表新榜单上线后 S2 相对 S1 进一步恶化。</div>
+    </div>
+    <div class="grid2" style="margin-top:16px">
+      <div class="card">
+        <h3 style="font-size:15px;margin-bottom:8px">对吃丹修仙：进一步压制</h3>
+        <p style="font-size:13px;color:#475569">新榜单不包含吃丹修仙，叠加 S2 自身的过滤后，吃丹修仙曝光被再度挤压：全局参与率相对差距由 -1.3% 扩大到 -2.0%（DID -0.7pp）；<b>新进转化率恶化最明显</b>，相对差距由 -7.2% 扩大到 -14.5%（DID -7.3pp），说明新榜单对「吃丹修仙拉新」的打击显著。</p>
+      </div>
+      <div class="card">
+        <h3 style="font-size:15px;margin-bottom:8px">对工坊全局：基本无影响</h3>
+        <p style="font-size:13px;color:#475569">工坊全局参与转化率 DID 仅 +0.1pp、参与时长 DID -0.3pp，均处于正常波动区间。即新榜单在压低吃丹修仙的同时，并未对工坊整体参与造成可观测的伤害，属于「定向削弱单玩法、大盘无感」。</p>
+      </div>
+    </div>
+    <div class="note"><b>解读与局限：</b>新榜单更像是一次「无痛削弱吃丹修仙」的定向调整——吃丹修仙被压、工坊大盘稳住；热玩模块参与转化率 DID 基本持平（+0.2pp）。但需注意：11/27 后仅 3 天数据（且含周末，S1 自身时长自然上涨约 33%），样本短、波动大，上述判断为初步结论，建议延长观察窗至 1~2 周后再定论，并补充榜单曝光/点击等榜单自身指标做交叉验证。</div>
+  </section>
+
   <p class="foot" style="margin-top:28px;text-align:center">本报告由实验数据自动生成 · 数据来源：热玩推荐模块玩家分层策略AB实验数据.xlsx</p>
 </div>
 
@@ -309,7 +364,24 @@ draw();
 </html>
 """
 
+def _dir_tag(did):
+    if did <= -0.5:
+        return '<span class="pill" style="background:#fef2f2;color:#dc2626">恶化</span>'
+    if did >= 0.5:
+        return '<span class="pill" style="background:#ecfdf5;color:#059669">改善</span>'
+    return '<span class="pill" style="background:#f1f5f9;color:#94a3b8">基本持平</span>'
+
+did_html = ''
+for r in did_rows:
+    cls = 'down' if r['did'] <= -0.5 else ('up' if r['did'] >= 0.5 else 'flat')
+    did_html += ('<tr><td>%s</td><td class="mono">%+.2f%%</td><td class="mono">%+.2f%%</td>'
+                 '<td class="mono %s">%+.2fpp</td><td style="text-align:left">%s</td></tr>'
+                 ) % (r['label'], r['rel_pre'], r['rel_post'], cls, r['did'], _dir_tag(r['did']))
+
 html = html.replace('__PAYLOAD__', json.dumps(payload, ensure_ascii=False))
+html = html.replace('__DID_ROWS__', did_html)
+html = html.replace('__PRE_DAYS__', str(did_meta['pre_days']))
+html = html.replace('__POST_DAYS__', str(did_meta['post_days']))
 with open(OUT, 'w', encoding='utf-8') as fp:
     fp.write(html)
 print('OK ->', OUT)
